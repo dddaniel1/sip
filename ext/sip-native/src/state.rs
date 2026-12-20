@@ -137,6 +137,18 @@ fn save_local_keys_file(data_dir: &std::path::Path, map: &HashMap<String, String
 }
 
 static STATE: OnceCell<Arc<SipState>> = OnceCell::new();
+/// NSH's native data directory, captured on the engine thread (where `nsh_core::data_dir()`
+/// is available; `blocking()` dispatch threads cannot see it). Used on mobile where
+/// `dirs::data_dir()` returns `None`.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+static PLATFORM_DATA_DIR: OnceCell<PathBuf> = OnceCell::new();
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn set_platform_data_dir(dir: Option<PathBuf>) {
+    if let Some(dir) = dir {
+        let _ = PLATFORM_DATA_DIR.set(dir);
+    }
+}
 
 pub fn sip_data_dir() -> Result<PathBuf> {
     if let Ok(v) = std::env::var("SIP_DATA_DIR") {
@@ -160,9 +172,15 @@ pub fn sip_data_dir() -> Result<PathBuf> {
         return Ok(dir.clone());
     }
     #[cfg(not(test))]
-    Ok(dirs::data_dir()
-        .ok_or_else(|| anyhow::anyhow!("cannot determine application data directory"))?
-        .join(SIP_APP_ID))
+    {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some(dir) = PLATFORM_DATA_DIR.get() {
+            return Ok(dir.clone());
+        }
+        Ok(dirs::data_dir()
+            .ok_or_else(|| anyhow::anyhow!("cannot determine application data directory"))?
+            .join(SIP_APP_ID))
+    }
 }
 
 impl SipState {

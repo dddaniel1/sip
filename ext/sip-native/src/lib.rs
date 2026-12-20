@@ -116,6 +116,11 @@ pub struct SipEngine;
 impl SipEngine {
     /// Dispatches a JSON-RPC request off the UI thread and returns the JSON response string.
     pub async fn request(route: String, body: String) -> Result<String, String> {
+        // `nsh_core::data_dir()` is only readable on this engine thread; hand it to the
+        // blocking dispatcher (mobile platforms have no `dirs::data_dir()`). Gate to mobile
+        // so desktop keeps resolving its data directory through `dirs` as before.
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        state::set_platform_data_dir(nsh_core::data_dir());
         blocking(move || router::dispatch(&route, &body).map_err(|e| format!("{e:#}")))
             .await
             .map_err(|e| e.to_string())?
