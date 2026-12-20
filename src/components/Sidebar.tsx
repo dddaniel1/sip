@@ -1,7 +1,7 @@
 /**
  * [INPUT]: appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
- * [OUTPUT]: 探索发现和电子书架分列两组。电子书架隐藏角标。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。语言决定字标。
- * [POS]: SipShell 左栏。书架接收文件拖入。
+ * [OUTPUT]: 探索发现和电子书架分列两组。电子书架隐藏角标。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。`overlay` 模式在移动端抽屉中强制展开并使用实色底，折叠按钮改调 `onClose`。语言决定字标。
+ * [POS]: SipShell 左栏（桌面内联 / 移动端覆盖抽屉）。书架接收文件拖入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { SIP_ACCENT, SIP_BACKDROP, SIP_LAYOUT, SIP_THEMES } from "../utils/tokens";
@@ -73,7 +73,7 @@ import { SidebarSubscriptions } from "./SidebarSubscriptions";
 import { SipBrewLogo } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
 
-export function Sidebar() {
+export function Sidebar(props: { overlay?: boolean; onClose?: () => void; width?: number } = {}) {
   const personalTreeOpen = signal(false);
   const booksTreeOpen = signal(false);
   const bookFileDragOver = signal(false);
@@ -223,7 +223,7 @@ export function Sidebar() {
 
   return (
     <If
-      when={!sidebarCollapsed()}
+      when={Boolean(props.overlay) || !sidebarCollapsed()}
       else={
         /* 80px Compact Icon-Only Navigation Rail framing macOS traffic lights cleanly with Native Sidebar Vibrancy */
         <View
@@ -400,8 +400,8 @@ export function Sidebar() {
     >
       <View
         macos={SIP_BACKDROP.sidebar}
-        class="bg-white/[0.14] dark:bg-black/[0.22] flex-col relative"
-        style={{ width: sidebarWidth(), flexShrink: 0 }}
+        class={props.overlay ? "bg-sidebar flex-col relative" : "bg-white/[0.14] dark:bg-black/[0.22] flex-col relative"}
+        style={{ width: props.width ?? sidebarWidth(), flexShrink: 0 }}
       >
         {/* Traffic-Light Safe Drag Strip aligned to titleBar.height (36px) */}
         <View desktop={{ windowDrag: true }} style={{ height: SIP_LAYOUT.TITLEBAR_SAFE_H }} />
@@ -433,7 +433,8 @@ export function Sidebar() {
               <View
                 testID="sidebar-collapse-btn"
                 onPress={() => {
-                  sidebarCollapsed.set(true);
+                  if (props.overlay) props.onClose?.();
+                  else sidebarCollapsed.set(true);
                 }}
                 role="button"
                 tooltip={<SipTooltip label={() => t("common.collapseSidebar")} />}

@@ -1,11 +1,12 @@
 /**
  * [INPUT]: depends on colorScheme, setColorScheme, setTheme, signal, type Theme from "nsh"
- * [OUTPUT]: exports 5 built-in 4-char UI themes (SIP_THEMES, default 霜银琥珀 frost-amber), SipThemeId, SipColorMode, applySipAppearance, reactive currentThemeId/currentColorMode/activeThemePalette, reactive SIP_ACCENT, SIP_LAYOUT geometry tokens (including COLLAPSED_RAIL_W: 80), and SIP_BACKDROP vibrancy presets
- * [POS]: Single source of truth for Sip's multi-theme color system, Light/Dark appearance switching, cross-column baseline geometry, and macOS vibrancy
+ * [OUTPUT]: exports 5 built-in 4-char UI themes (SIP_THEMES, default 霜银琥珀 frost-amber), SipThemeId, SipColorMode, applySipAppearance, reactive currentThemeId/currentColorMode/activeThemePalette, reactive SIP_ACCENT, SIP_LAYOUT geometry tokens (including COLLAPSED_RAIL_W: 80; Android/iOS drop the macOS title-bar/traffic-light insets and use 36pt toolbar targets), and SIP_BACKDROP vibrancy presets
+ * [POS]: Single source of truth for Sip's multi-theme color system, Light/Dark appearance switching, cross-column baseline geometry, mobile touch geometry, and macOS vibrancy
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { colorScheme, setColorScheme, setTheme, signal, type Theme } from "nsh";
 import { platform } from "os";
+import { IS_MOBILE_OS } from "./responsive";
 
 const isWindows = platform() === "windows";
 
@@ -318,15 +319,15 @@ export const SIP_ACCENT = {
 
 export const SIP_LAYOUT = {
   /** Matches App.tsx titleBar={{ style: "hidden", height: 36 }} on macOS; compact top pad under native Windows title bar */
-  TITLEBAR_SAFE_H: isWindows ? 10 : 36,
+  TITLEBAR_SAFE_H: IS_MOBILE_OS ? 0 : isWindows ? 10 : 36,
   /** Unified top header bar height across all columns & studio views */
   TOP_BAR_H: 48,
   /** Safe left inset when Sidebar is hidden so macOS traffic lights never overlap content */
-  TRAFFIC_LIGHT_SAFE_LEFT: isWindows ? 12 : 84,
+  TRAFFIC_LIGHT_SAFE_LEFT: IS_MOBILE_OS ? 16 : isWindows ? 12 : 84,
   /** Collapsed icon-rail width: cleanly frames macOS traffic lights (x ≈ 14..66pt) with 14pt balanced margins and centers icons at 40pt */
   COLLAPSED_RAIL_W: 80,
-  /** Unified toolbar button height (28px) for crisp horizontal visual alignment */
-  TOOLBAR_BTN_H: 28,
+  /** Unified toolbar button height (28px desktop; 36pt touch target on Android/iOS) */
+  TOOLBAR_BTN_H: IS_MOBILE_OS ? 36 : 28,
 } as const;
 
 export const SIP_BACKDROP = {

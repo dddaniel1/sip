@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
- * [OUTPUT]: 列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
+ * [OUTPUT]: 列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。Android/iOS start with the overlay sidebar closed and expose `closeArticle`/`closeEpisode`/`leaveMediaView` for mobile back navigation. exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
  * [POS]: 启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -58,6 +58,7 @@ import {
   normalizeSipColorMode,
   normalizeSipThemeId,
 } from "../utils/tokens";
+import { IS_MOBILE_OS } from "../utils/responsive";
 import {
   applySipUiLanguage,
   currentUiLanguage,
@@ -140,7 +141,8 @@ const DEFAULT_SIP_SETTINGS: SipSettings = {
 };
 
 // ── Navigation & Readwise Layout State ────────────────────────────────────────
-export const sidebarVisible = signal(true);
+// On Android/iOS the sidebar is an overlay drawer: start closed so the list/reader get the full width.
+export const sidebarVisible = signal(!IS_MOBILE_OS);
 export const sidebarCollapsed = signal(false);
 export const inspectorVisible = signal(false);
 export const inspectorTab = signal<"ai" | "cards" | "notes">("ai");
@@ -995,6 +997,19 @@ export function clearStreamSearch() {
 export function closeStreamSearch() {
   searchOpen.set(false);
   clearStreamSearch();
+}
+
+/** Leaves the standalone media workspace (mobile back navigation) and returns to the stream / shows list. */
+export async function leaveMediaView() {
+  const ch = activeChannel();
+  if (ch.mode === "media") {
+    await selectChannel({ mode: "qiaomu", label: "精选栏目" });
+    return;
+  }
+  if (streamModality() === "media") {
+    streamModality.set("all");
+    await loadCurrentStream(false);
+  }
 }
 
 export async function setStreamModality(next: StreamModality) {
@@ -3202,6 +3217,18 @@ export async function markShowAllWatched(showId: string, label: string, isVideo 
 
 let articleReqSeq = 0;
 
+/** Leaves the open article without changing the selected channel (used by mobile back navigation). */
+export function closeArticle() {
+  flushActiveReadTracker();
+  pausedReadTracker = null;
+  articleReqSeq++;
+  selectedArticleId.set(null);
+  activeArticle.set(null);
+  articleLoading.set(false);
+  articleError.set(null);
+  inspectorVisible.set(false);
+}
+
 export async function openArticle(id: string) {
   const reqSeq = ++articleReqSeq;
   cancelScheduledPrefetch();
@@ -3661,7 +3688,7 @@ function triggerClipArrival(sourceId: string, sourceName: string, title: string,
   if (clipArrivalTimer) clearTimeout(clipArrivalTimer);
   if (clipArrivalPulseInterval) clearInterval(clipArrivalPulseInterval);
 
-  if (!sidebarVisible()) {
+  if (!sidebarVisible() && !IS_MOBILE_OS) {
     sidebarVisible.set(true);
   }
   clipArrival.set({ sourceId, sourceName, title, articleId, pulse: true });
@@ -3894,6 +3921,14 @@ export function openPosterForQuote(draft: PosterDraft) {
 
 // ── Media / SubCast Actions ───────────────────────────────────────────────────
 let episodeReqSeq = 0;
+
+/** Leaves the open episode detail without changing the channel (mobile back navigation). */
+export function closeEpisode() {
+  episodeReqSeq++;
+  selectedEpisodeId.set(null);
+  activeEpisodeDetail.set(null);
+  episodeLoading.set(false);
+}
 
 export async function openEpisode(id: string): Promise<string | null> {
   const reqSeq = ++episodeReqSeq;

@@ -1,18 +1,20 @@
 /**
  * [INPUT]: SipDialog 提供跨弹窗的反馈层。FontPicker 提供全局本机字体选择器。自定义选文工具时屏蔽页面快捷键。 study 区分字幕搜索和弹窗。playback 在节目页接收快捷键。MediaLightbox 提供全局全屏图片灯箱。depends on nsh primitives (keymap), appStore, useFolderScan, FeedGroupDialog, LocalFolderDialog, SelectionTools, WordCard, WalkView, walk, Sidebar, StreamList, ArticleReader, MediaWorkspace, DiscoverView, HighlightsView, VocabView, SettingsView, CommandModal, PosterModal, OnboardingOverlay
- * [OUTPUT]: Mod+F 在文章列表内搜索，在播放页查找字幕。窗口前后台切换同步触发阅读心跳刷盘（`handleAppLifecycleChange`）。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页不响应文章/媒体单字母快捷键。L 仅在媒体页快进，灯箱激活时 ←/→/H/L/Home/End 切图、=/−/0 缩放、O 打开原图、Esc 优先退出灯箱。Toast 用底色区分错误。T 键在阅读与动态页循环切换双语模式。漫步页支持 ←/→、J/K 与空格切换并受弹层守卫拦截。启动直接进入工作区。使用指南仅手动打开。exports SipShell borderless Readwise-style desktop workspace with scoped global keyboard shortcuts and zero redundant top TitleBar
- * [POS]: Top-level UI shell orchestrating full-height 3-pane layout, Knowledge Studio views, global keymap, and modals
+ * [OUTPUT]: Mod+F 在文章列表内搜索，在播放页查找字幕。窗口前后台切换同步触发阅读心跳刷盘（`handleAppLifecycleChange`）。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页不响应文章/媒体单字母快捷键。L 仅在媒体页快进，灯箱激活时 ←/→/H/L/Home/End 切图、=/−/0 缩放、O 打开原图、Esc 优先退出灯箱。Toast 用底色区分错误。T 键在阅读与动态页循环切换双语模式。漫步页支持 ←/→、J/K 与空格切换并受弹层守卫拦截。启动直接进入工作区。使用指南仅手动打开。On Android/iOS the sidebar becomes an overlay drawer, the single-pane layout swaps list/reader/episode views, system safe-area insets pad the root, and BackHandler drives back navigation. exports SipShell borderless Readwise-style desktop workspace with scoped global keyboard shortcuts and zero redundant top TitleBar
+ * [POS]: Top-level UI shell orchestrating full-height 3-pane desktop layout, mobile overlay drawer / single-pane layout, Knowledge Studio views, global keymap, and modals
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Clipboard, cleanup, colorScheme, createMotion, effect, keymap, lifecycle, openUrl, signal, Text, View } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import { activeThemePalette } from "../utils/tokens";
 import { classifyClipboardUrl, type ClassifiedClipboardUrl } from "../utils/format";
 import { configuringTools } from "../store/selection";
 import { finding,pane } from "../store/study";
 import { playerAction, type PlayerAction } from "../store/playback";
-import { triggerBookReaderNav } from "../store/bookStore";
+import { openBookshelf, triggerBookReaderNav } from "../store/bookStore";
 import {
   activeArticle,
+  activeEpisodeDetail,
   activeChannel,
   aiArtifactModal,
   archiveAndAdvance,
@@ -21,6 +23,8 @@ import {
   bootstrapApp,
   cardDeckNavTick,
   closeAiArtifactModal,
+  closeArticle,
+  closeEpisode,
   closeImageLightbox,
   closeStreamSearch,
   commandOpen,
@@ -31,6 +35,7 @@ import {
   inspectorTab,
   inspectorVisible,
   isEffectiveMediaView,
+  leaveMediaView,
   initSavedAppearance,
   initSavedUiLanguage,
   lightboxActionTick,
@@ -52,7 +57,9 @@ import {
   returnFromSettings,
   saveHighlight,
   searchOpen,
+  selectedArticleId,
   selectChannel,
+  selectedEpisodeId,
   setImageLightboxIndex,
   settingsOpen,
   settingsSection,
@@ -124,6 +131,7 @@ import { YouTubeLoginDialog } from "./YouTubeLoginDialog";
 import { SocialStreamView } from "./SocialStreamView";
 import { Splitter } from "./Splitter";
 import { StreamList } from "./StreamList";
+import { IS_MOBILE_OS, isSinglePane, mobileDrawerWidth, safeEdges } from "../utils/responsive";
 
 let booted = false;
 
@@ -156,11 +164,14 @@ export function SipShell(props: PosterOptions = {}) {
   let lastMagicClipUrl = "";
   let magicClipTimer: ReturnType<typeof setTimeout> | null = null;
   let prevLifecycle = lifecycle();
+  let offBackPress: (() => void) | null = null;
   cleanup(() => {
     if (magicClipTimer) {
       clearTimeout(magicClipTimer);
       magicClipTimer = null;
     }
+    offBackPress?.();
+    offBackPress = null;
     unregisterGlobalClipShortcut();
   });
 
@@ -242,6 +253,15 @@ export function SipShell(props: PosterOptions = {}) {
         showMagicClip(hit);
       })
       .catch(() => {});
+  });
+
+  // Mobile overlay drawer closes whenever navigation switches channel.
+  let prevDrawerChannel = activeChannel();
+  effect(() => {
+    const ch = activeChannel();
+    if (!IS_MOBILE_OS || ch === prevDrawerChannel) return;
+    prevDrawerChannel = ch;
+    if (sidebarVisible()) sidebarVisible.set(false);
   });
 
   let prevChannelMode = activeChannel().mode;
@@ -699,10 +719,81 @@ export function SipShell(props: PosterOptions = {}) {
     { when: "notEditing", overFocused: "pointer" }
   );
 
+  const handleMobileBack = (): boolean => {
+    if (lightboxActive()) {
+      if (imageLightbox()) {
+        closeImageLightbox();
+        return true;
+      }
+      escapeDismissTick.update((n) => n + 1);
+      return true;
+    }
+    if (openPopupCount() > 0) {
+      closeTopPopup();
+      escapeDismissTick.update((n) => n + 1);
+      return true;
+    }
+    if (configuringTools()) { configuringTools.set(false); return true; }
+    if (magicClip()) { magicClip.set(null); return true; }
+    if (postUpdateNotice()) { dismissPostUpdateNotice(); return true; }
+    if (commandOpen()) { dismissCommandStep(); return true; }
+    if (socialLoginPrompt()) { socialLoginPrompt.set(null); return true; }
+    if (closeTranslation() || closeSentenceAnalysis() || closeWordCard()) return true;
+    if (onboardingOpen()) { onboardingOpen.set(false); return true; }
+    if (posterDraft()) { posterDraft.set(null); return true; }
+    if (aiArtifactModal()) { closeAiArtifactModal(); return true; }
+    if (openSipDialogCount() > 0) { dismissTopSipDialog(); return true; }
+    if (settingsOpen()) { settingsOpen.set(false); return true; }
+    if (searchOpen()) { closeStreamSearch(); return true; }
+    if (pane()) { pane.set(null); return true; }
+    if (finding()) { finding.set(false); return true; }
+    if (mediaFullscreen()) { playerAction("exit"); return true; }
+    if (sidebarVisible()) { sidebarVisible.set(false); return true; }
+    if (isSinglePane() && isEffectiveMediaView() && !fromWalk()) {
+      if (selectedEpisodeId()) closeEpisode();
+      else void leaveMediaView();
+      return true;
+    }
+    if (fromWalk()) {
+      void selectChannel({ mode: "walk", label: "随机漫步" });
+      return true;
+    }
+    if (isSinglePane() && !isStudioMode() && (selectedArticleId() || activeArticle())) {
+      closeArticle();
+      return true;
+    }
+    if (activeChannel().mode === "settings") {
+      void returnFromSettings();
+      return true;
+    }
+    if (isStudioMode()) {
+      // Studio views are opened from the drawer: back returns to the main stream instead of exiting.
+      if (readingBook()) openBookshelf("all");
+      else void selectChannel({ mode: "qiaomu", label: "精选栏目" });
+      return true;
+    }
+    return false;
+  };
+  if (IS_MOBILE_OS) {
+    offBackPress = BackHandler.on("press", () => handleMobileBack());
+  }
+
   return (
-    <View class="flex-1 bg-background flex-row overflow-hidden">
-      {/* Left Warm Editorial Navigation Rail + Draggable Splitter (hidden in Cinema Fullscreen) */}
-      <If when={sidebarVisible() && !mediaFullscreen()}>
+    <View
+      class="flex-1 bg-background flex-row overflow-hidden relative"
+      style={
+        IS_MOBILE_OS
+          ? {
+              paddingTop: safeEdges().top,
+              paddingRight: safeEdges().right,
+              paddingBottom: safeEdges().bottom,
+              paddingLeft: safeEdges().left,
+            }
+          : undefined
+      }
+    >
+      {/* Left Warm Editorial Navigation Rail + Draggable Splitter (desktop inline; mobile overlay drawer) */}
+      <If when={!IS_MOBILE_OS && sidebarVisible() && !mediaFullscreen()}>
         <Sidebar />
         <If when={!sidebarCollapsed()}>
           <Splitter
@@ -717,27 +808,75 @@ export function SipShell(props: PosterOptions = {}) {
           />
         </If>
       </If>
+      <If when={IS_MOBILE_OS && sidebarVisible() && !mediaFullscreen()}>
+        <View
+          testID="sidebar-scrim"
+          onPress={() => sidebarVisible.set(false)}
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 40,
+            backgroundColor: "rgba(0,0,0,0.32)",
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            top: safeEdges().top,
+            left: safeEdges().left,
+            bottom: safeEdges().bottom,
+            zIndex: 41,
+            width: mobileDrawerWidth(sidebarWidth()),
+            flexDirection: "row",
+          }}
+        >
+          <Sidebar overlay onClose={() => sidebarVisible.set(false)} width={mobileDrawerWidth(sidebarWidth())} />
+        </View>
+      </If>
 
       {/* Main Content Area: Either Full-Width Knowledge Studio OR StreamList + Draggable Splitter + Reader/Media */}
       <If
         when={isStudioMode()}
         else={
           <View class="flex-1 min-w-0 flex-row overflow-hidden">
-            <If when={!mediaFullscreen()}>
-              <StreamList />
-              <Splitter
-                testID="splitter-stream"
-                value={streamWidth}
-                min={250}
-                max={460}
-                defaultValue={320}
-                edge="right"
-                onChange={(w) => streamWidth.set(w)}
-                onCommit={(w) => void updateSipTypography({ streamWidth: w })}
-              />
+            <If when={isSinglePane()}>
+              <If when={isEffectiveMediaView()}>
+                <If
+                  when={Boolean(selectedEpisodeId() || activeEpisodeDetail())}
+                  else={<StreamList fill />}
+                >
+                  <MediaWorkspace />
+                </If>
+              </If>
+              <If when={!isEffectiveMediaView() && Boolean(selectedArticleId() || activeArticle())}>
+                <ArticleReader />
+              </If>
+              <If when={!isEffectiveMediaView() && !selectedArticleId() && !activeArticle()}>
+                <StreamList fill />
+              </If>
             </If>
-            <If when={isEffectiveMediaView()} else={<ArticleReader />}>
-              <MediaWorkspace />
+            <If when={!isSinglePane()}>
+              <If when={!mediaFullscreen()}>
+                <StreamList />
+                <If when={!IS_MOBILE_OS}>
+                  <Splitter
+                    testID="splitter-stream"
+                    value={streamWidth}
+                    min={250}
+                    max={460}
+                    defaultValue={320}
+                    edge="right"
+                    onChange={(w) => streamWidth.set(w)}
+                    onCommit={(w) => void updateSipTypography({ streamWidth: w })}
+                  />
+                </If>
+              </If>
+              <If when={isEffectiveMediaView()} else={<ArticleReader />}>
+                <MediaWorkspace />
+              </If>
             </If>
           </View>
         }

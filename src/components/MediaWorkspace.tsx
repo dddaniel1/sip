@@ -1,6 +1,6 @@
 /**
  * [INPUT]: listeningSession 控制精听与队列。StudyDialog 操作字幕和时间轴。subtitleAt 定位当前句。Popup 在根层显示菜单。SipTooltip 提供播放器与顶栏按钮自定义悬停提示。WalkView 提供漫步返回按钮。SIP_ACCENT 提供品牌橙。youtubePlayer 提供 YouTube 内嵌桥接与原生流容灾。depends on nsh primitives (AudioPlayer, Video, WebView, Clipboard, openUrl), mediaSurface 与 PlaybackControls, appStore, bookStore (bookServer), Splitter, MediaCompanionPanel, MediaTranscriptBody, Icons, SipPixelFriend
- * [OUTPUT]: 分别反馈音频与原生视频播放失败。在暂停、切集与卸载时强制落盘未满 45 秒的收听/观看心跳，杜绝短时段精听漏记。exports MediaWorkspace 视频点按、全屏、节目倍速与逐句跳转 with official YouTube embed-first playback (6s prewarm, 20s start/buffer watchdogs, chrome-free shield), 3-tier native stream failover with mid-play stall watchdog & pre-expiry renewal, in-video bilingual subtitle overlay, zero-reload native fullscreen, draggable split ratio, and collapsible companion panel
+ * [OUTPUT]: 分别反馈音频与原生视频播放失败。在暂停、切集与卸载时强制落盘未满 45 秒的收听/观看心跳，杜绝短时段精听漏记。单栏移动端顶栏返回列表/节目列表，伴读栏改为全屏覆盖层并在手机默认收起。 exports MediaWorkspace 视频点按、全屏、节目倍速与逐句跳转 with official YouTube embed-first playback (6s prewarm, 20s start/buffer watchdogs, chrome-free shield), 3-tier native stream failover with mid-play stall watchdog & pre-expiry renewal, in-video bilingual subtitle overlay, zero-reload native fullscreen, draggable split ratio, and collapsible companion panel
  * [POS]: Right main pane of SipShell when browsing Video & Podcast (SubCast) channels
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -29,6 +29,7 @@ import {
   type WebViewRef,
 } from "nsh";
 import { activeThemePalette, SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
+import { IS_MOBILE_OS, isSinglePane, viewportWidth } from "../utils/responsive";
 import { bookServer } from "../store/bookStore";
 import {
   buildYoutubeCmdScript,
@@ -52,7 +53,9 @@ import {
   activeTasks,
   cardDeckNavTick,
   companionPrefs,
+  closeEpisode,
   episodeLoading,
+  leaveMediaView,
   mediaBusyLabel,
   mediaFullscreen,
   mediaPanelWidth,
@@ -62,6 +65,7 @@ import {
   pendingChatFocus,
   previewSession,
   returnFromPreview,
+  selectedEpisodeId,
   sidebarVisible,
   sipSettings,
   syncEpisodeProgressResult,
@@ -100,6 +104,7 @@ const videoWatchUrl = (vid: string, startSec = 0): string => {
   return `https://www.youtube.com/watch?v=${vid}${startSec > 5 ? `&t=${Math.floor(startSec)}s` : ""}`;
 };
 import {
+  ArrowLeft,
   Bookmark,
   ChevronDown,
   ChevronRight,
@@ -153,7 +158,8 @@ function isEmbedUnreachable(): boolean {
 
 export function MediaWorkspace() {
   const activeTab = signal<CompanionTab>("transcript");
-  const panelOpen = signal(true);
+  // On phones the companion (transcript / AI) panel is an overlay sheet; start closed so the player gets the full screen.
+  const panelOpen = signal(!isSinglePane());
 
   effect(() => {
     const epId = activeEpisodeDetail()?.episode.id;
@@ -2310,19 +2316,38 @@ export function MediaWorkspace() {
                   }}
                 >
                   <View class="flex-row items-center gap-2 flex-1 min-w-0 overflow-hidden">
-                    <View
-                      onPress={() => sidebarVisible.update((v) => !v)}
-                      role="button"
-                      tooltip={<SipTooltip label={() => (sidebarVisible() ? "收起侧栏" : "展开侧栏")} />}
-                      style={{ cursor: "pointer", flexShrink: 0 }}
-                      class="p-1.5 rounded-md hover:bg-muted active:opacity-75"
+                    <If
+                      when={IS_MOBILE_OS && isSinglePane() && !isFromWalk()}
+                      else={
+                        <View
+                          onPress={() => (IS_MOBILE_OS ? sidebarVisible.set(true) : sidebarVisible.update((v) => !v))}
+                          role="button"
+                          tooltip={<SipTooltip label={() => (sidebarVisible() ? "收起侧栏" : "展开侧栏")} />}
+                          style={{ cursor: "pointer", flexShrink: 0 }}
+                          class="p-1.5 rounded-md hover:bg-muted active:opacity-75"
+                        >
+                          <Ico
+                            icon={sidebarVisible() && !IS_MOBILE_OS ? PanelLeftClose : PanelLeftOpen}
+                            size={15}
+                            class="text-muted-foreground"
+                          />
+                        </View>
+                      }
                     >
-                      <Ico
-                        icon={sidebarVisible() ? PanelLeftClose : PanelLeftOpen}
-                        size={15}
-                        class="text-muted-foreground"
-                      />
-                    </View>
+                      <View
+                        testID="media-back-btn"
+                        onPress={() => {
+                          if (isSinglePane() && selectedEpisodeId()) closeEpisode();
+                          else void leaveMediaView();
+                        }}
+                        role="button"
+                        tooltip={<SipTooltip label="返回列表" />}
+                        style={{ cursor: "pointer", flexShrink: 0 }}
+                        class="p-1.5 rounded-md hover:bg-muted active:opacity-75"
+                      >
+                        <Ico icon={ArrowLeft} size={17} class="text-muted-foreground" />
+                      </View>
+                    </If>
                     <If when={isFromWalk()}>
                       <WalkReturn />
                     </If>
@@ -2631,32 +2656,82 @@ export function MediaWorkspace() {
 
             {/* DRAGGABLE SPLITTER + SUBCAST RIGHT COMPANION PANEL (.ep-right) */}
             <If when={panelOpen() && !mediaFullscreen()}>
-              <Splitter
-                testID="splitter-media"
-                value={effectivePanelWidth}
-                min={MIN_PANEL_WIDTH}
-                max={maxPanelWidth}
-                defaultValue={380}
-                edge="left"
-                onChange={(w) => mediaPanelWidth.set(Math.min(w, maxPanelWidth()))}
-                onCommit={(w) =>
-                  void updateSipTypography({ mediaPanelWidth: Math.min(w, maxPanelWidth()) })
+              <If when={isSinglePane()}>
+                <View
+                  testID="media-panel-scrim"
+                  onPress={() => panelOpen.set(false)}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    zIndex: 30,
+                    backgroundColor: "rgba(0,0,0,0.28)",
+                  }}
+                />
+              </If>
+              <If when={!isSinglePane()}>
+                <Splitter
+                  testID="splitter-media"
+                  value={effectivePanelWidth}
+                  min={MIN_PANEL_WIDTH}
+                  max={maxPanelWidth}
+                  defaultValue={380}
+                  edge="left"
+                  onChange={(w) => mediaPanelWidth.set(Math.min(w, maxPanelWidth()))}
+                  onCommit={(w) =>
+                    void updateSipTypography({ mediaPanelWidth: Math.min(w, maxPanelWidth()) })
+                  }
+                />
+              </If>
+              <If
+                when={isSinglePane()}
+                else={
+                  <MediaCompanionPanel
+                    detail={det}
+                    width={effectivePanelWidth}
+                    activeTab={activeTab}
+                    setActiveTab={(t) => activeTab.set(t)}
+                    activeSegmentIndex={activeSegmentIndex}
+                    autoFetchingSub={autoFetchingSub}
+                    enginePickerOpen={enginePickerOpen}
+                    setEnginePickerOpen={(v) => enginePickerOpen.set(v)}
+                    onSeek={listening.jump}
+                    stopReading={readingStop}
+                    beforeReading={()=>{listening.cancel();if(!paused()){if(videoMode()==="embed"){paused.set(true);videoBuffering.set(false);sendEmbedCmd({type:"pause"});}else togglePlay();}}}
+                    onCollapse={() => panelOpen.set(false)}
+                  />
                 }
-              />
-              <MediaCompanionPanel
-                detail={det}
-                width={effectivePanelWidth}
-                activeTab={activeTab}
-                setActiveTab={(t) => activeTab.set(t)}
-                activeSegmentIndex={activeSegmentIndex}
-                autoFetchingSub={autoFetchingSub}
-                enginePickerOpen={enginePickerOpen}
-                setEnginePickerOpen={(v) => enginePickerOpen.set(v)}
-                onSeek={listening.jump}
-                stopReading={readingStop}
-                beforeReading={()=>{listening.cancel();if(!paused()){if(videoMode()==="embed"){paused.set(true);videoBuffering.set(false);sendEmbedCmd({type:"pause"});}else togglePlay();}}}
-                onCollapse={() => panelOpen.set(false)}
-              />
+              >
+                <View
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    zIndex: 31,
+                    flexDirection: "row",
+                  }}
+                >
+                  <MediaCompanionPanel
+                    detail={det}
+                    width={() => viewportWidth()}
+                    overlay
+                    activeTab={activeTab}
+                    setActiveTab={(t) => activeTab.set(t)}
+                    activeSegmentIndex={activeSegmentIndex}
+                    autoFetchingSub={autoFetchingSub}
+                    enginePickerOpen={enginePickerOpen}
+                    setEnginePickerOpen={(v) => enginePickerOpen.set(v)}
+                    onSeek={listening.jump}
+                    stopReading={readingStop}
+                    beforeReading={()=>{listening.cancel();if(!paused()){if(videoMode()==="embed"){paused.set(true);videoBuffering.set(false);sendEmbedCmd({type:"pause"});}else togglePlay();}}}
+                    onCollapse={() => panelOpen.set(false)}
+                  />
+                </View>
+              </If>
             </If>
           </>
         )}

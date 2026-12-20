@@ -1,6 +1,6 @@
 /**
  * [INPUT]: videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
+ * [OUTPUT]: 按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。单栏移动端以返回按钮替代侧栏开关、隐藏朗读/AI 文案标签并收紧正文留白；移动端伴读栏改为覆盖层。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -25,6 +25,7 @@ import {
 } from "nsh";
 import { colorScheme } from "nsh";
 import { Menu } from "nsh/desktop";
+import { IS_MOBILE_OS, isSinglePane, viewportWidth } from "../utils/responsive";
 import { SelectionBar,selectionAction } from "./SelectionTools";
 import { FirstTouchQuickBar } from "./FirstTouchShowcase";
 import { TtsTransportBar } from "./TtsTransportBar";
@@ -87,6 +88,7 @@ import {
   previewSession,
   activeChannel,
   selectChannel,
+  closeArticle,
   selectedArticleId,
   resetTypographyScope,
   returnFromPreview,
@@ -207,6 +209,7 @@ import { VideoGenSetupDialog } from "./VideoGenSetupDialog";
 import { auxiliaryModelHealth } from "../utils/auxiliaryModelHealth";
 import {
   Archive,
+  ArrowLeft,
   Bookmark,
   BookMarked,
   Check,
@@ -1725,19 +1728,38 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
         >
         <View class="flex-row items-center gap-2 min-w-0">
           <If when={!props.hideSidebarToggle}>
-            <View
-              onPress={() => sidebarVisible.update((v) => !v)}
-              role="button"
-              tooltip={<SipTooltip label={() => (sidebarVisible() ? "收起左侧栏" : "展开左侧栏")} />}
-              style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H, flexShrink: 0 }}
-              class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+            <If
+              when={isSinglePane()}
+              else={
+                <View
+                  onPress={() => sidebarVisible.update((v) => !v)}
+                  role="button"
+                  tooltip={<SipTooltip label={() => (sidebarVisible() ? "收起左侧栏" : "展开左侧栏")} />}
+                  style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H, flexShrink: 0 }}
+                  class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+                >
+                  <Ico
+                    icon={sidebarVisible() ? PanelLeftClose : PanelLeftOpen}
+                    size={15}
+                    class="text-muted-foreground"
+                  />
+                </View>
+              }
             >
-              <Ico
-                icon={sidebarVisible() ? PanelLeftClose : PanelLeftOpen}
-                size={15}
-                class="text-muted-foreground"
-              />
-            </View>
+              <View
+                testID="reader-back-btn"
+                onPress={() => {
+                  if (isFromWalk()) void selectChannel({ mode: "walk", label: "随机漫步" });
+                  else closeArticle();
+                }}
+                role="button"
+                tooltip={<SipTooltip label="返回列表" />}
+                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H, flexShrink: 0 }}
+                class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+              >
+                <Ico icon={ArrowLeft} size={17} class="text-muted-foreground" />
+              </View>
+            </If>
           </If>
 
           <If when={isFromWalk()}>
@@ -1821,7 +1843,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                 onPress={() => void toggleReadAloud()}
                 role="button"
                 tooltip={<SipTooltip label={() => (ttsPlaying() ? t("reader.stopReadAloud") : t("reader.readAloudTooltip"))} shortcut="R" />}
-                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, minWidth: 74 }}
+                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, minWidth: isSinglePane() ? SIP_LAYOUT.TOOLBAR_BTN_H : 74, paddingLeft: isSinglePane() ? 0 : undefined, paddingRight: isSinglePane() ? 0 : undefined }}
                 class={
                   ttsPlaying() || ttsLoading()
                     ? "flex-row items-center justify-center gap-1.5 rounded-md bg-sip-dot/10 border border-sip-dot/30 px-2.5 active:opacity-80"
@@ -1847,15 +1869,17 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                 >
                   <SipSpinner size={13} color={SIP_ACCENT.mark} trackColor="rgba(233,111,26,0.2)" />
                 </If>
-                <Text
-                  class={
-                    ttsPlaying() || ttsLoading()
-                      ? "text-[11.5px] font-medium text-sip-accent"
-                      : "text-[11.5px] text-muted-foreground"
-                  }
-                >
-                  {ttsLoading() ? t("reader.synthesizing") : ttsPlaying() ? t("reader.stopReadAloud") : t("reader.readAloud")}
-                </Text>
+                <If when={!isSinglePane()}>
+                  <Text
+                    class={
+                      ttsPlaying() || ttsLoading()
+                        ? "text-[11.5px] font-medium text-sip-accent"
+                        : "text-[11.5px] text-muted-foreground"
+                    }
+                  >
+                    {ttsLoading() ? t("reader.synthesizing") : ttsPlaying() ? t("reader.stopReadAloud") : t("reader.readAloud")}
+                  </Text>
+                </If>
               </View>
 
               {/* Control 1: Typography Aa Popover */}
@@ -1929,29 +1953,34 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
 
               {/* Control 4: Expand Right AI Assistant (shown ONLY when right column is collapsed; close button lives inside right column!) */}
               <If when={!inspectorVisible()}>
-                <AmbientRecallPill
-                  connections={ambientConnections}
-                  refining={ambientRefining}
-                  onOpen={() => {
-                    inspectorVisible.set(true);
-                    inspectorTab.set("notes");
-                  }}
-                />
+                <If when={!isSinglePane()}>
+                  <AmbientRecallPill
+                    connections={ambientConnections}
+                    refining={ambientRefining}
+                    onOpen={() => {
+                      inspectorVisible.set(true);
+                      inspectorTab.set("notes");
+                    }}
+                  />
+                </If>
                 <View
+                  testID="reader-ai-btn"
                   onPress={() => inspectorVisible.set(true)}
                   role="button"
                   tooltip={<SipTooltip label="展开 AI 伴读助手" />}
-                  style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H }}
-                  class="flex-row items-center gap-1.5 rounded-md border border-border hover:bg-accent active:opacity-75 px-2.5 ml-0.5"
+                  style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: isSinglePane() ? SIP_LAYOUT.TOOLBAR_BTN_H : undefined }}
+                  class="flex-row items-center justify-center gap-1.5 rounded-md border border-border hover:bg-accent active:opacity-75 px-2.5 ml-0.5"
                 >
                   <Ico
                     icon={PanelRightOpen}
                     size={13}
                     class="text-muted-foreground"
                   />
-                  <Text class="text-[12px] font-medium text-muted-foreground">
-                    AI 助手
-                  </Text>
+                  <If when={!isSinglePane()}>
+                    <Text class="text-[12px] font-medium text-muted-foreground">
+                      AI 助手
+                    </Text>
+                  </If>
                 </View>
               </If>
             </View>
@@ -2415,7 +2444,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
               ? "flex-1 bg-muted"
               : "flex-1 bg-background"
         }
-        contentClass="px-12 py-10 items-center"
+        contentClass={isSinglePane() ? "px-5 py-7 items-center" : IS_MOBILE_OS ? "px-7 py-9 items-center" : "px-12 py-10 items-center"}
         onScroll={(e) => {
           const maxY = Math.max(1, e.contentSize.height - e.size.height);
           readProgress.set(Math.min(1, Math.max(0, e.offset.y / maxY)));
@@ -2497,11 +2526,17 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
 
                           <Text
                             class={
-                              (isNonChineseText(displayTitle())
-                                ? activeEnglishFontFamily()
-                                : sipSettings().fontFamily) === "PingFang SC"
-                                ? "text-[26px] leading-[37px] font-semibold tracking-tight text-foreground"
-                                : "text-[28px] leading-[40px] tracking-tight text-foreground"
+                              isSinglePane()
+                                ? (isNonChineseText(displayTitle())
+                                    ? activeEnglishFontFamily()
+                                    : sipSettings().fontFamily) === "PingFang SC"
+                                  ? "text-[22px] leading-[31px] font-semibold tracking-tight text-foreground"
+                                  : "text-[23px] leading-[33px] tracking-tight text-foreground"
+                                : (isNonChineseText(displayTitle())
+                                    ? activeEnglishFontFamily()
+                                    : sipSettings().fontFamily) === "PingFang SC"
+                                  ? (IS_MOBILE_OS ? "text-[24px] leading-[34px] font-semibold tracking-tight text-foreground" : "text-[26px] leading-[37px] font-semibold tracking-tight text-foreground")
+                                  : (IS_MOBILE_OS ? "text-[26px] leading-[37px] tracking-tight text-foreground" : "text-[28px] leading-[40px] tracking-tight text-foreground")
                             }
                             style={{
                               fontFamily: isNonChineseText(displayTitle())
@@ -3508,19 +3543,48 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
 
       {/* RIGHT COLUMN: Full-Height Independent 3-Tab Inspector (AI 对话 | 卡片 | 笔记) with its OWN Aa & Collapse */}
       <If when={inspectorVisible() && Boolean(activeArticle())}>
-        <Splitter
-          testID="splitter-inspector"
-          value={() => Math.max(INSPECTOR_MIN_WIDTH, inspectorWidth())}
-          min={INSPECTOR_MIN_WIDTH}
-          max={520}
-          defaultValue={INSPECTOR_DEFAULT_WIDTH}
-          edge="left"
-          onChange={(w) => inspectorWidth.set(Math.max(INSPECTOR_MIN_WIDTH, w))}
-          onCommit={(w) => void updateSipTypography({ inspectorWidth: Math.max(INSPECTOR_MIN_WIDTH, w) })}
-        />
+        <If when={IS_MOBILE_OS}>
+          <View
+            testID="inspector-scrim"
+            onPress={() => inspectorVisible.set(false)}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              zIndex: 30,
+              backgroundColor: "rgba(0,0,0,0.28)",
+            }}
+          />
+        </If>
+        <If when={!IS_MOBILE_OS}>
+          <Splitter
+            testID="splitter-inspector"
+            value={() => Math.max(INSPECTOR_MIN_WIDTH, inspectorWidth())}
+            min={INSPECTOR_MIN_WIDTH}
+            max={520}
+            defaultValue={INSPECTOR_DEFAULT_WIDTH}
+            edge="left"
+            onChange={(w) => inspectorWidth.set(Math.max(INSPECTOR_MIN_WIDTH, w))}
+            onCommit={(w) => void updateSipTypography({ inspectorWidth: Math.max(INSPECTOR_MIN_WIDTH, w) })}
+          />
+        </If>
         <View
           class="bg-muted flex-col relative overflow-hidden"
-          style={{ width: Math.max(INSPECTOR_MIN_WIDTH, inspectorWidth()), flexShrink: 0 }}
+          style={
+            IS_MOBILE_OS
+              ? {
+                  position: "absolute",
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  zIndex: 31,
+                  width: isSinglePane() ? viewportWidth() : Math.min(400, Math.max(INSPECTOR_MIN_WIDTH, inspectorWidth())),
+                  flexShrink: 0,
+                }
+              : { width: Math.max(INSPECTOR_MIN_WIDTH, inspectorWidth()), flexShrink: 0 }
+          }
         >
           <View
             desktop={{ windowDrag: true }}
